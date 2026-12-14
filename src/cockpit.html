@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Venue Ops</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1827;--panel:#172841;--line:#36506d;--ink:#f5f8fc;--muted:#b5c8de;--mint:#80ebcb}
+body{background:var(--bg);color:var(--ink);font:16px system-ui;margin:0}main{width:min(1050px,92%);margin:42px auto}h1{font-size:48px;letter-spacing:-.04em;margin:4px 0}p{color:var(--muted);line-height:1.5}section{background:var(--panel);border:1px solid var(--line);padding:20px;margin:14px 0;border-radius:12px}h2{font-size:20px;margin:0 0 12px}textarea{display:block;width:100%;box-sizing:border-box;margin:8px 0 12px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:9px;font:inherit}button{background:var(--mint);color:#102c25;font:700 15px system-ui;padding:8px 15px;border-radius:7px;border:0;margin-left:14px;cursor:pointer}button:disabled{opacity:.6}output{color:var(--mint);font-weight:700}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric{padding:10px;border-left:2px solid var(--mint)}small{color:var(--muted)}b{display:block}a{color:var(--mint)}.span{position:relative;min-height:34px;margin:8px 0;border-bottom:1px solid var(--line)}.bar{height:5px;background:var(--mint);border-radius:4px;min-width:2px}.details{font-size:13px;color:var(--muted)}@media(max-width:640px){.grid{grid-template-columns:1fr 1fr}}
+</style>
+<main><h1>Venue Ops</h1><p>Runbook answers, semantic cache, and request traces.</p>
+<section><h2>Ask the runbook</h2><form id="form"><label for="message">Message</label><textarea id="message" rows="2" maxlength="1000" required>How do I request access to the staging Kubernetes cluster?</textarea><label><input type="checkbox" id="force"> Force cache bypass</label><button id="send">Send</button></form></section>
+<section><h2>Response</h2><output id="status">Ready</output><p id="answer"></p><div class="grid" id="call"></div></section>
+<section><h2>Session totals</h2><div class="grid" id="totals"></div></section>
+<section><h2>Trace waterfall</h2><a id="trace" target="_blank" rel="noopener" hidden>Open exact trace</a><div id="spans"></div></section>
+</main>
+<script>
+const g=id=>document.getElementById(id);
+const make=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+function metrics(el,pairs){
+ el.replaceChildren(...pairs.map(([k,v])=>{const n=make('div');n.className='metric';n.append(make('small',k),make('b',v));return n;}));
+}
+g('form').addEventListener('submit',async e=>{
+ e.preventDefault();g('send').disabled=true;g('status').textContent='Running';g('trace').hidden=true;g('spans').replaceChildren();
+ try{
+  const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:g('message').value,force_refresh:g('force').checked,session_id:'venue-cockpit'})});
+  if(!response.ok)throw Error('Request failed ('+response.status+')');
+  const d=await response.json();
+  g('status').textContent='CACHE '+d.state;
+  g('answer').textContent=d.text;
+  metrics(g('call'),[['Cosine similarity',d.similarity===null?'—':d.similarity.toFixed(3)],['Lookup latency',d.lookup_ms+' ms'],['Request latency',d.latency_ms+' ms'],['API cost','$'+d.usd.toFixed(6)]]);
+  const m=d.metrics;
+  metrics(g('totals'),[['Requests',m.queries],['Hit rate',(100*m.hits/m.queries).toFixed(0)+'%'],['Estimated latency saved',(m.saved_ms/1000).toFixed(3)+' s'],['Estimated API cost saved','$'+m.saved_usd.toFixed(6)]]);
+  g('trace').href=d.trace_url;g('trace').hidden=false;
+  const trace=await (await fetch('/traces/'+d.trace_id)).json();
+  const base=trace.spans[0].start_ns, total=Math.max(1,...trace.spans.map(s=>(s.start_ns-base)/1e6+s.duration_ms));
+  for(const span of trace.spans){
+   const row=make('div');row.className='span';row.append(make('small',span.name+' · '+span.duration_ms+' ms'));
+   const bar=make('div');bar.className='bar';bar.style.marginLeft=((span.start_ns-base)/1e6/total*100)+'%';bar.style.width=(span.duration_ms/total*100)+'%';row.append(bar);
+   const a=span.attributes;
+   if(a['gen_ai.usage.input_tokens']!==undefined){const line=make('div','Input '+a['gen_ai.usage.input_tokens']+' · output '+a['gen_ai.usage.output_tokens']+' · '+a['usage.kind']);line.className='details';row.append(line);}
+   g('spans').append(row);
+  }
+ }catch(e){g('status').textContent=e.message;}
+ finally{g('send').disabled=false;}
+});
+</script></html>
